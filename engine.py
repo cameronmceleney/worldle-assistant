@@ -52,53 +52,54 @@ from __future__ import annotations
 
 # Standard library imports
 from collections import Counter
+from typing import TYPE_CHECKING
+
 # Third-party imports
 
 # Local application imports
+from feedback import Feedback, State, WORDLE_LENGTH
 
 # Module-level constants
-from feedback import Feedback, State, WORDLE_LENGTH
 
 
 class PatternEngine:
-    """Produces Wordle feedback.
+    """Produces Wordle feedback (handles duplicates correctly)."""
 
-    Handles exact duplicate-letter cases.
-    """
     @staticmethod
-    def pattern_code(guess: str, answer: str) -> 'Feedback':
+    def pattern_states(guess: str, answer: str) -> list[int]:
+        """Perform filter-passes to build and return a state.
+
+        First pass handles correctly placed letters (``State.GREEN``) to prevent
+        logic errors arising from false duplicates.
+        The second pass handles misplaced letters (``STATE.YELLOW``).
         """
-        TODO:
-         - Change return type to only be the 'state' code.
-         - Decide if this staticmethod should be its own function.
-        """
-        # Handle correctly placed letters first to prevent logic errors arising
-        # from false duplicates
-        state = [0] * WORDLE_LENGTH
+        # State.GREEN pass
+        state = [int(State.BLACK)] * WORDLE_LENGTH
         remaining = Counter(answer)
         for i in range(WORDLE_LENGTH):
             if guess[i] == answer[i]:
                 state[i] = State.GREEN
-
                 remaining[guess[i]] -= 1
+
                 if remaining[guess[i]] == 0:
                     del remaining[guess[i]]
 
-        # Handle misplaced letters
+        # State.YELLOW pass
         for i in range(WORDLE_LENGTH):
             if state[i] == State.BLACK:
-                ch = guess[i]
-                if remaining.get(ch, 0) > 0:
-                    state[i] = State.YELLOW
-                    remaining[ch] -= 1
-                    if remaining[ch] == 0:
-                        del remaining[ch]
+                character = guess[i]
 
-        return Feedback.from_triplet(state)
+                if remaining.get(character, 0) > 0:
+                    state[i] = State.YELLOW
+                    remaining[character] -= 1
+
+                    if remaining[character] == 0:
+                        del remaining[character]
+
+        return state
 
     @staticmethod
     def feedback(guess: str, answer: str) -> 'Feedback':
-        # TODO: Fix this redundant method as `pattern_code` also returns `Feedback`.
-        return PatternEngine.pattern_code(guess, answer)
+        return Feedback.from_states(PatternEngine.pattern_states(guess, answer))
 
 

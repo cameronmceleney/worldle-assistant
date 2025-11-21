@@ -51,12 +51,11 @@ Notes:
 from __future__ import annotations
 
 # Standard library imports
-from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from enum import IntEnum
 from types import MappingProxyType
-from typing import Final, Iterator, Mapping,overload, TypeAlias
+from typing import Final, Iterator, Mapping, TypeAlias
 
 # Third-party imports
 
@@ -71,47 +70,65 @@ WORDLE_LENGTH: Final[int] = 5
 
 
 class State(IntEnum):
+    """
+    Attributes:
+        BLACK: Incorrect letter.
+        RED: Alias of ``BLACK``.
+        YELLOW: Correct letter but misplaced.
+        GREEN: Correct letter and correctly placed.
+    """
     BLACK = 0
-    RED = BLACK
+    RED = BLACK  # alias
     YELLOW = 1
     GREEN = 2
+
+
+EMOJI_GROUPS: Mapping[State, tuple[str, ...]] = {
+    State.BLACK: ('⬜', '⬛', '🟥'),
+    State.YELLOW: ('🟨',),
+    State.GREEN: ('🟩',)
+}
+
+
+SYMBOLS_GROUPS: Mapping[State, tuple[str, ...]] = {
+    State.BLACK: ('b', 'x', '0'),
+    State.YELLOW: ('y', '1'),
+    State.GREEN: ('g', '2')
+}
+
+
+def _norm(s: str) -> str:
+    """Convert string to lowercase if ``s.isascii()``."""
+    return s.lower() if s.isascii() else s
+
+
+def _build_group_maps(group: Mapping[State, tuple[str, ...]]) -> dict[str, int]:
+    return {_norm(s): int(st) for st, syms in group.items() for s in syms}
 
 
 @dataclass(frozen=True, slots=True)
 class TripletCodex(Mapping[str, int]):
 
-    _from_emoji: Mapping[str, int] = field(
+    _FROM_EMOJI: Mapping[str, int] = field(
+        init=False, repr=False,
+        default_factory=lambda: MappingProxyType(_build_group_maps(EMOJI_GROUPS)))
+
+    _FROM_SYMBOL: Mapping[str, int] = field(
+        init=False, repr=False,
+        default_factory=lambda: MappingProxyType(_build_group_maps(SYMBOLS_GROUPS)))
+
+    _ALL: Mapping[str, int] = field(
         init=False, repr=False,
         default_factory=lambda: MappingProxyType({
-            **dict.fromkeys(('⬜', '⬛', '🟥'), State.BLACK),
-            **dict.fromkeys('🟨', State.YELLOW),
-            **dict.fromkeys('🟩', State.GREEN)
-        })
-    )
+            **_build_group_maps(EMOJI_GROUPS),
+            **_build_group_maps(SYMBOLS_GROUPS)
+        }))
 
-    _from_symbol: Mapping[str, int] = field(
-        init=False, repr=False,
-        default_factory=lambda: MappingProxyType({
-            **dict.fromkeys(('b', 'x', '0'), State.BLACK),
-            **dict.fromkeys(('y', '1'), State.YELLOW),
-            **dict.fromkeys(('g', '2'), State.GREEN)
-        })
-    )
-
-    _state_to_char: Mapping[int, str] = field(
+    _STATE_TO_CHAR: Mapping[int, str] = field(
         repr=False,
         default_factory=lambda: MappingProxyType({
-            State.BLACK: 'B', State.YELLOW: 'Y', State.GREEN: 'G'
-        })
-    )
-
-    _all: Mapping[str, int] = field(init=False, repr=False)
-
-    def __post_init__(self):
-        # Combine separate mappings
-        combined: dict[str, int] = dict(self._from_emoji)
-        combined.update(self._from_symbol)
-        object.__setattr__(self, '_all', MappingProxyType(combined))
+            int(State.BLACK): 'B', int(State.YELLOW): 'Y', int(State.GREEN): 'G'
+        }))
 
     @property
     def black(self) -> int: return int(State.BLACK)
@@ -121,41 +138,35 @@ class TripletCodex(Mapping[str, int]):
     def green(self) -> int: return int(State.GREEN)
 
     @property
-    def symbols(self) -> Mapping[str, int]: return self._all
+    def symbols(self) -> Mapping[str, int]:
+        """Immutable union off emoji+symbols."""
+        return type(self)._ALL
 
     @property
-    def chars(self) -> Mapping[int, str]: return self._state_to_char
+    def chars(self) -> Mapping[int, str]:
+        """Immutable state -> canonical char mapping."""
+        return type(self)._STATE_TO_CHAR
 
-    @overload
-    def __getitem__(self, key: str) -> int: ...
-    @overload
-    def __getitem__(self, key: int | State) -> str: ...
-
-    def __getitem__(self, key):
-        if isinstance(key, (int, State)):
-            k = int(key)
-            try:
-                return self._state_to_char[k]
-            except KeyError as key_err:
-                raise KeyError(f"Invalid state {k!r}") from key_err
-
-        if isinstance(key, str):
-            k = key.lower() if key.isascii() else key
-            try:
-                return self._all[k]
-            except KeyError as key_err:
-                raise KeyError(f"Unknown symbol {key!r}") from key_err
-
-        raise TypeError(f"Unsupported type {type(key).__name__}")
-
-    def __iter__(self) -> Iterator[str]:
-        return iter(self._all)
-
-    def __len__(self) -> int:
-        return len(self._all)
+    def to_char(self, state: int | State) -> str:
+        try:
+            return type(self)._STATE_TO_CHAR[int(state)]
+        except KeyError as key_err:
+            raise KeyError(f"Invalid state {state!r}") from key_err
 
     def to_state(self, s: str) -> int:
         return self[s]
+
+    def __getitem__(self, key: str) -> int:
+        try:
+            return type(self)._ALL[_norm(key)]
+        except KeyError as key_err:
+            raise KeyError(f"Unknown key (symbol or emoji) {key!r}") from key_err
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(type(self)._ALL)
+
+    def __len__(self) -> int:
+        return len(type(self)._ALL)
 
 
 TripletStates: Final[TripletCodex] = TripletCodex()
@@ -163,7 +174,7 @@ TripletStates: Final[TripletCodex] = TripletCodex()
 
 @dataclass(frozen=True)
 class Feedback:
-    """Immutable feedback pattern that encodes the state of all five cells.
+    """Immutable pattern that encodes the state of all five cells.
 
     The state of the letter in each cell is represented as an integer where:
         - `0` = not in final word.
@@ -176,60 +187,42 @@ class Feedback:
     states: STATE_TRIPLET_TYPE
 
     @staticmethod
-    def from_triplet(triplet: 'STATE_TRIPLET_LIKE') -> 'Feedback':
-        """
+    def from_states(triplet: STATE_TRIPLET_LIKE) -> Feedback:
+        if len(triplet) != WORDLE_LENGTH:
+            raise ValueError(f"Expected {WORDLE_LENGTH} but got {len(triplet)}")
 
-        Arguments:
-             triplet: triplet
-        """
-        assert len(triplet) == WORDLE_LENGTH
-        assert all(t in (0, 1, 2) for t in triplet)
-        return Feedback(*triplet)
-
-    @staticmethod
-    def _from_emojis(s: str) -> 'STATE_TRIPLET_LIKE':
-        """Return states for cells that contain valid emojis.
-
-        Arguments:
-            s: String to parse.
-        """
-        if not any(character in TripletStates._from_symbol for character in s):
-            return []
-
-        return [TripletStates._from_symbol[character]
-                for character in s.lower()
-                if character in _EMOJI_TO_STATE]
-
-    @staticmethod
-    def _from_characters(s: str) -> 'STATE_TRIPLET_LIKE':
-        """Return states for cells that contain characters.
-
-        Arguments:
-            s: Input to parse.
-        """
-        return [_CHARACTER_TO_STATE[c]
-                for c in s.lower()
-                if c in _CHARACTER_TO_STATE]
+        ts = tuple(int(t) for t in triplet)
+        if any(t not in (State.BLACK, State.YELLOW, State.GREEN) for t in ts):
+            raise ValueError(f"States must be in "
+                             f"({State.BLACK, State.YELLOW, State.GREEN})")
+        return Feedback(ts)  # type: ignore[arg-type]
 
     @staticmethod
     def from_string(s: str) -> 'Feedback':
-        """Generate feedback from a string."""
+        """Parse any valid inputs into states.
+
+        Valid inputs are:
+            - B/Y/G,
+            - 0/1/2,
+            - or emojis.
+        """
         s = s.strip()
-        triplets: list[int] = []
+        parsed: list[int] = []
+        symbols = TripletStates.symbols
 
-        # Try emojis first as they're the only special cases.
-        triplets.extend(Feedback._from_emojis(s))
-        triplets.extend(Feedback._from_characters(s))
+        for character in s:
+            key = _norm(character)
+            if key in symbols:
+                parsed.append(symbols[key])
 
-        if len(triplets) != WORDLE_LENGTH:
-            raise ValueError(f"Expected {WORDLE_LENGTH} for feedback,"
-                             f"but got {len(triplets)} from '{s!r}'.\n"
-                             f"\nUse 'B/Y/G or 0/1/2 or emojis.")
+        if len(parsed) != WORDLE_LENGTH:
+            raise ValueError(f"Expected {WORDLE_LENGTH} but got {len(parsed)} from {s!r}.")
 
-        return Feedback.from_triplet(triplets)
+        return Feedback.from_states(parsed)
 
     def to_triplet(self) -> list[int]:
         return list(self.states)
 
     def __str__(self) -> str:
-        return ''.join(TRIPLET_STATES[s] for s in self.states)
+        chars = TripletStates.chars
+        return "".join(chars[s] for s in self.states)

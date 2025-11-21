@@ -53,21 +53,24 @@ from __future__ import annotations
 # Standard library imports
 from collections import Counter, defaultdict
 from math import log2
-from typing import Optional, Protocol, Sequence
+from typing import Final, Optional, Protocol, Sequence, TYPE_CHECKING
 
 # Third-party imports
 
 # Local application imports
-from engine import PatternEngine as Engine
+from engine import PatternEngine
 from feedback import WORDLE_LENGTH
 
 # Module-level constants
+
+if TYPE_CHECKING:
+    from feedback import STATE_TRIPLET_TYPE
 
 
 class ScorerProto(Protocol):
     def name(self) -> str:
         """Name of scorer."""
-        raise NotImplementedError
+        ...
 
     def score(self, guess: str, candidates: Sequence[str]) -> float:
         """
@@ -75,7 +78,7 @@ class ScorerProto(Protocol):
             guess: User's guess.
             candidates: Possible answers based upon the current game state.
         """
-        raise NotImplementedError
+        ...
 
 
 class LetterFrequency(ScorerProto):
@@ -88,9 +91,7 @@ class LetterFrequency(ScorerProto):
         freq = Counter(ch
                        for w in candidates
                        for ch in set(w))
-
-        letters = set(guess)
-        return sum(freq.get(ch, 0) for ch in letters)
+        return sum(freq.get(ch, 0) for ch in set(guess))
 
 
 class PositionalFrequency(ScorerProto):
@@ -102,36 +103,34 @@ class PositionalFrequency(ScorerProto):
     def score(self, guess, candidates):
         pos = [Counter(w[i] for w in candidates)
                for i in range(WORDLE_LENGTH)]
-
         return sum(pos[i].get(guess[i], 0) for i in range(WORDLE_LENGTH))
 
 
 class Entropy(ScorerProto):
-    """Expected information gained over feedback partitions.
+    """Expected information gained over feedback partitions."""
 
-    Note:
-        :math:`H(guess) = - \sum_{k} p_{k} \log_{2}(p_k)` where :math:`p_k` is the
-        probability for each candidate of receiving a pattern :math:`k` from a
-        :math:`guess` versus the answer.
-    """
-    def __init__(self, pattern_engine: Optional[Engine] = None):
-        self._pe = pattern_engine or Engine()
+    # Note:
+    #     :math:`H(guess) = - \sum_{k} p_{k} \log_{2}(p_k)` where :math:`p_k` is the
+    #     probability for each candidate of receiving a pattern :math:`k` from a
+    #     :math:`guess` versus the answer.
+
+    def __init__(self, pattern_engine: Optional[PatternEngine] = None):
+        self._engine = pattern_engine or PatternEngine()
 
     def name(self):
         return 'entropy'
 
     def score(self, guess, candidates):
-        # TODO: Fix this method to use new `state` that is no longer a single integer.
-        buckets: dict[int, int] = defaultdict(int)
+        buckets: dict['STATE_TRIPLET_TYPE', int] = defaultdict(int)
         total = len(candidates)
 
+        # Guard against no candidates
         if total == 0:
-            # Guard against no candidates
             return 0.0
 
         for ans in candidates:
-            code = self._pe.pattern_code(guess, ans)
-            buckets[code] += 1
+            states = self._engine.pattern_states(guess, ans)
+            buckets[tuple(states)] += 1  # type: ignore
 
         h = 0.0
         for count in buckets.values():
@@ -141,4 +140,4 @@ class Entropy(ScorerProto):
         return h
 
 
-all_scorers: list[str] = ['entropy', 'positional', 'letter']
+ALL_SCORERS: Final[list[str]] = ['entropy', 'positional', 'letter']

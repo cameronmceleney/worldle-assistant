@@ -63,10 +63,9 @@ from feedback import Feedback, State, WORDLE_LENGTH
 
 
 class CandidateSolutions:
-    """Tracks possible answers by considering the current game-state.
+    """Maintains the set of possible answers under the accumulated constraints.
 
-    Active constraints that limit the pool of possible answers
-    (*i.e.* candidates) include:
+    Active constraints that limit the pool candidates include:
         - any excluded letters, and
         - whether `hard_mode` is enabled.
     """
@@ -94,11 +93,8 @@ class CandidateSolutions:
         """The current candidate."""
         return self._current
 
-    def size(self) -> int:
-        return len(self._current)
-
-    def reset(self) -> None:
-        self._current = list(self._all)
+    def size(self) -> int: return len(self._current)
+    def reset(self) -> None: self._current = list(self._all)
 
     @staticmethod
     def _consistent(word: str, guess: str, state: list[int]) -> bool:
@@ -115,41 +111,36 @@ class CandidateSolutions:
         banned_positions = defaultdict(set)
 
         for i, s in enumerate(state):
-            ch = guess[i]
+            character = guess[i]
 
             match s:
                 case State.GREEN:
-                    need[ch] += 1
+                    need[character] += 1
                 case State.YELLOW:
-                    need[ch] += 1
-                    banned_positions[ch].add(i)
+                    need[character] += 1
+                    banned_positions[character].add(i)
                 case State.BLACK:
                     # Letter may still exist somewhere else if there was an
                     # earlier Y/G. Will enforce later via upper-bound check.
-                    banned_positions[ch].add(i)
+                    banned_positions[character].add(i)
                 case _:
-                    raise ValueError(f"Unknown state encountered: {s}")
+                    return False
 
-        # Check minimum requirements (Y/G) are met
         wc = Counter(word)
+        # Check minimum requirements (from Y/G)
         for character, count in need.items():
             if wc[character] < count:
                 return False
 
-        # Check position bans for Y and implicit bans from B for each position.
+        # Position bans for Y and implicit bans from B for each position.
         for character, idxs in banned_positions.items():
             for i in idxs:
-                if word[i] == character and state[i] != State.GREEN:
+                if state[i] != State.GREEN and word[i] == character:
                     # Only allow explicit green signals
                     return False
 
         # Upper-bounds from blacks: if a letter never got Y/G then it must be absent.
         # If letters had at least one Y/G then they can appear up to that count
-        guess_counts = Counter(
-            guess[i]
-            for i, s in enumerate(state)
-            if s != 0)
-
         for character in set(guess):
             total_required = need.get(character, 0)
             if total_required == 0:
@@ -159,7 +150,7 @@ class CandidateSolutions:
                     return False
                 else:
                     # Upper-bound equals total_required
-                    if wc[character] < total_required:
+                    if wc[character] > total_required:
                         return False
         return True
 
